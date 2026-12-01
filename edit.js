@@ -11,13 +11,22 @@ async function openIndividualEdit() {
   const done = S.files.filter((f) => f.status === "done" && f.result && !f.stitched);
   if (!done.length || S.busy) return;
   viewSeq++;            // any image still loading for the previous view is not shown
+  const backTab = currentTab;          // Close returns to this view
   S.busy = true; renderFiles();
   $("tabs").classList.add("hidden");
+  // Switch to the edit screen at once, with an empty viewer: the previous
+  // view's picture must not stay on screen while the indents load (the
+  // engine may first have to finish work that view started).
+  showStage("viewer");
+  viewer.clear();
+  setMain("Individual Edit", "Loading the indents…");
+  setActions();
   const imgs = new Map();         // name -> {f, data, work, confirmed, resets, patches}
   const undo = [];
   let cur = null, sel = 0, highlightMsg = "";
-  const OV_W = 300;
   const ov = $("overview"), ovCtx = ov.getContext("2d");
+  // Overview width: up to 300 px, smaller in a narrow window.
+  const ovWidth = () => Math.round(Math.min(300, Math.max(130, (viewer._w || 600) * 0.3)));
 
   async function loadImage(f) {
     if (!imgs.has(f.name)) {
@@ -54,9 +63,9 @@ async function openIndividualEdit() {
   // ---------------------------------------------------------------- drawing
   const COL = { auto: "#9a9a9a", flagged: "#f08c00", edited: "#2f6ed6", confirmed: "#21a336" };
   function drawOverview() {
-    const p = cur.preview, s = OV_W / p.width, h = Math.round(p.height * s);
-    ov.width = OV_W; ov.height = h; ov.style.width = OV_W + "px"; ov.style.height = h + "px";
-    ovCtx.drawImage(p, 0, 0, OV_W, h);
+    const W = ovWidth(), p = cur.preview, s = W / p.width, h = Math.round(p.height * s);
+    ov.width = W; ov.height = h; ov.style.width = W + "px"; ov.style.height = h + "px";
+    ovCtx.drawImage(p, 0, 0, W, h);
     const k = cur.data.preview_scale * s;
     cur.data.items.forEach((it, i) => {
       const x = it.cx * k, y = it.cy * k;
@@ -66,7 +75,7 @@ async function openIndividualEdit() {
     });
   }
   ov.onclick = (e) => {
-    const r = ov.getBoundingClientRect(), k = cur.data.preview_scale * OV_W / cur.preview.width;
+    const r = ov.getBoundingClientRect(), k = cur.data.preview_scale * ov.width / cur.preview.width;
     let best = -1, bd = 400;
     cur.data.items.forEach((it, i) => { const d = (it.cx * k - (e.clientX - r.left)) ** 2 + (it.cy * k - (e.clientY - r.top)) ** 2; if (d < bd) { bd = d; best = i; } });
     if (best >= 0) selectIndent(best);
@@ -144,12 +153,13 @@ async function openIndividualEdit() {
   const sel_ = el("select");
   for (const f of done) sel_.append(el("option", { value: f.name, textContent: f.name }));
   sel_.onchange = () => loadImage(done.find((f) => f.name === sel_.value));
-  const B = (label, fn, cls = "") => el("button", { textContent: label, className: cls, onclick: fn });
+  // (buttons wait until the first indent has loaded; Close always works)
+  const B = (label, fn, cls = "") => el("button", { textContent: label, className: cls, onclick: () => { if (cur) fn(); } });
   const saveBtn = B("Save", () => save(), "primary");
   setActions(...(done.length > 1 ? [sel_] : []), readout,
              B("✓ Correct, next", confirmNext, "okBtn"), B("◀", () => selectIndent(sel - 1)), B("▶", () => selectIndent(sel + 1)),
              B("Next to review", () => nextWhere(["flagged", "auto"])), B("Next flagged", () => nextWhere("flagged")),
-             B("Undo", doUndo), B("Reset", resetOne), B("Close", () => close()), saveBtn);
+             B("Undo", doUndo), B("Reset", resetOne), el("button", { textContent: "Close", onclick: () => close() }), saveBtn);
   function refresh(full = true) {
     const it = item(), t = tipsOf(it), n = numbers(t);
     const counts = { edited: 0, confirmed: 0 };
@@ -193,7 +203,7 @@ async function openIndividualEdit() {
     }
   }
   function keys(e) {
-    if (e.target && e.target.tagName === "SELECT") return;
+    if (!cur || (e.target && e.target.tagName === "SELECT")) return;
     if (e.key === "Enter") { e.preventDefault(); confirmNext(); }
     else if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); doUndo(); }
     else if (e.key === "ArrowRight") selectIndent(sel + 1);
@@ -206,16 +216,23 @@ async function openIndividualEdit() {
     ov.classList.add("hidden");
     viewer.clear();
     S.busy = false; renderFiles();
-    const f = S.files[S.sel];
-    if (f && f.result) showResults(f); else { showStage("welcome"); setActions(); }
+    returnToResults(backTab);
   }
 
-  showStage("viewer");
-  ov.classList.remove("hidden");
-  setMain("Individual Edit", "Drag a red tip to where the dark impression really ends. Enter = correct, next. Wheel = zoom, drag = pan.");
   const start = done.includes(S.files[S.sel]) ? S.files[S.sel] : done[0];
   sel_.value = start.name;
-  await loadImage(start);
+  try {
+    await loadImage(start);
+  } catch (e) {
+    appendLog("Individual Edit could not open: " + e.message);
+    setMain("Individual Edit could not open", e.message);
+    setActions(el("button", { textContent: "Close", onclick: () => { document.removeEventListener("keydown", keys); ov.classList.add("hidden");
+                                  viewer.clear(); S.busy = false; renderFiles(); returnToResults(backTab); } }));
+    return;
+  }
+  ov.classList.remove("hidden");
+  setMain("Individual Edit", "Drag a red tip to where the dark impression really ends. Enter = correct, next. Wheel = zoom, drag = pan.");
+  refresh();
 }
 
 /** Store one image's labels (from the engine) in the browser's dataset. */

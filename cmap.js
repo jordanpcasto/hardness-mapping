@@ -6,10 +6,12 @@
 async function showColourMap(f, my = viewSeq) {
   const src = f.stitched ? "stitched" : "piece:" + f.name;
   showStage("viewer", true);
+  viewer.clear();
+  $("ctrlPanel").innerHTML = "<p class='hint'>Preparing the colour map…</p>";
   setMain(f.name + ": colour map", "Preparing…");
   let info;
   try { info = await call("cmap_open", [src]); }
-  catch (e) { setMain(f.name + ": colour map not available", e.message); return; }
+  catch (e) { if (my === viewSeq) setMain(f.name + ": colour map not available", e.message); return; }
   if (my !== viewSeq) return;
   setMain(info.title, "");
   const st = { rx: 10, ry: 10, method: "linear", ext: true, alpha: 0.7, pts: true };

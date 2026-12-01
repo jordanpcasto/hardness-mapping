@@ -272,7 +272,9 @@ def review_done(reviewed, statuses, added_ids, edits, note):
         return {"mismatch": True, "found": grid["found"], "missing": len(grid["missing"]),
                 "extra": len(grid["extras"]), "expected": inp["rows"] * inp["cols"],
                 "overlay": _png(ov)}
-    return {"mismatch": False}
+    # The same picture for a clean grid, so the Grid step can be viewed later.
+    return {"mismatch": False,
+            "overlay": _png(core.draw_grid_overlay(s1["preview"], s1["scale"], grid))}
 
 
 def decide(choice):

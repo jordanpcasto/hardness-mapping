@@ -3,7 +3,7 @@
  this file handles the layout, the image list, the step-by-step flow in the
  main viewer, the indent review editor, results, downloads and tools.
 */
-const APP_VERSION = "web-0.6.0";
+const APP_VERSION = "web-0.7.0";
 // Every switch of the main view gets a number; slow work (loading a big image,
 // building a chart) only shows its result if no other view was opened since.
 let viewSeq = 0;
@@ -38,7 +38,7 @@ function call(cmd, args = [], transfer = []) {
 }
 
 // ============================================================== helpers ====
-function setStatus(text, kind) { const s = $("engineStatus"); s.textContent = text; s.className = "pill " + kind; }
+function setStatus(text, kind) { const s = $("engineStatus"); s.textContent = text; s.title = text; s.className = "pill " + kind; }
 function appendLog(line) {
   const el = $("log");
   el.textContent += line + "\n";
@@ -118,8 +118,10 @@ function setActions(...items) {
 }
 function setSteps(states) {        // {axes: "done"|"active"|"skipped"|"", ...}
   document.querySelectorAll("#steps li").forEach((li) => {
-    li.className = states[li.dataset.step] || "";
+    li.dataset.state = states[li.dataset.step] || "";
+    li.className = li.dataset.state;
   });
+  refreshStepLinks();
 }
 
 // ======================================================== document title ====
@@ -206,6 +208,7 @@ function renderFiles() {
   $("stitchBtn").disabled = !S.ready || S.busy || analysed.length < 2;
   if (f && f.stitched) $("runSel").disabled = true;
   $("assistBtn").disabled = $("assistBtn2").disabled = !S.ready || S.busy;
+  refreshStepLinks();
 }
 function selectFile(i) {
   S.sel = i; renderFiles();
@@ -330,6 +333,8 @@ async function runImage(f) {
       }
       step("scale", "done");
     }
+    run.scale = { crop: s2.crop, value_mm: value ?? s2.value_mm, length_px: length ?? s2.length_px,
+                  read: texts.find((t) => t) || "", checked: userChecked };
 
     // ---------------------------------------------------- Stages 3-4
     step("indents", "active");
@@ -360,6 +365,7 @@ async function runImage(f) {
                                     "What would you like to do?");
       if (!(await call("decide", [choice]))) throw new Error("Analysis aborted: no output written.");
     }
+    run.grid = rd.overlay || null;
     step("grid", "done");
 
     // ---------------------------------------------------- Stages 6-7
@@ -368,7 +374,7 @@ async function runImage(f) {
     const r = await call("finish");
     step("results", "done");
     r.total_s = (performance.now() - t0) / 1000;
-    r.size = run.size; r.axes = run.axes; r.steps = { ...steps };
+    r.size = run.size; r.axes = run.axes; r.scale = run.scale; r.grid = run.grid; r.steps = { ...steps };
     f.result = r; f.status = "done";
     appendLog(`Finished ${f.name}: ${r.n_hv} indents in ${r.total_s.toFixed(1)} s.`);
     return true;
@@ -529,7 +535,12 @@ function polyDistance(p, x, y) {
 
 // ============================================================== results ====
 let currentResult = null;
-async function showResults(f) {
+// The view open in the results area ("home", "table", "qa", ..., or a step
+// view such as "axes"). Tools (Individual Edit, Corner Assistant, Stitch)
+// remember it and return to it when they close.
+let currentTab = "home";
+const TAB_BUTTONS = ["home", "table", "qa", "cmap", "3d", "compare"];
+async function showResults(f, tab = "home") {
   const r = f.result;
   currentResult = f;
   setSteps(r.steps || {});
@@ -594,8 +605,15 @@ async function showResults(f) {
     [c.row, c.col, fx(c.X, 3), fx(c.Y, 3), fx(c.d1, 1), fx(c.d2, 1), fx(c.HV, 1)].join("\t"))).join("\n"),
     `all ${list.length} indents with their positions and diagonals`);
   $("copyMsg").textContent = "";
-  $("tabs").querySelectorAll("[data-tab=axes],[data-tab=cands]").forEach((b) => b.classList.toggle("hidden", !!f.stitched));
-  showTab("home");
+  showTab(viewAvailable(tab, f) ? tab : "home");
+}
+/** Back to the results after a tool closes: the same view if the same image
+    is still selected, otherwise that image's Home (or the welcome screen). */
+function returnToResults(tab) {
+  const f = S.files[S.sel];
+  if (f && f.result) { showResults(f, f === currentResult ? tab : "home"); return; }
+  showStage("welcome"); setActions(); setSteps({});
+  setMain(f ? f.name + ": not analysed yet" : "Add one or more images to start.");
 }
 /** Top-right buttons for results: optional view-specific buttons, then downloads. */
 function showResultActions(f, extra = []) {
@@ -618,31 +636,78 @@ function showResultActions(f, extra = []) {
              ...extra, wrap, dlMain);
 }
 
+// Pictures from the analysis steps, opened from the Steps list in the sidebar.
+const STEP_VIEWS = { axes: "axes", scale: "scale", indents: "cands", grid: "grid", results: "qa" };
+const pickFile = (f, suffix) => Object.keys(f.result.files).find((n) => n.endsWith(suffix));
+function viewAvailable(tab, f) {
+  if (!f || !f.result) return false;
+  const r = f.result;
+  if (TAB_BUTTONS.includes(tab)) return tab !== "qa" || !!pickFile(f, "_HV_QA.jpg");
+  if (f.stitched) return false;
+  if (tab === "axes") return !!r.axes;
+  if (tab === "scale") return !!(r.scale && r.scale.crop);
+  if (tab === "cands") return !!pickFile(f, "_stage4_candidates.png");
+  if (tab === "grid") return !!r.grid;
+  return false;
+}
+function refreshStepLinks() {
+  const f = currentResult, idle = !S.busy && f && S.files[S.sel] === f;
+  let any = false;
+  document.querySelectorAll("#steps li").forEach((li) => {
+    const st = li.dataset.state, view = STEP_VIEWS[li.dataset.step];
+    const link = !!(idle && (st === "done" || st === "skipped") && viewAvailable(view, f));
+    li.classList.toggle("link", link);
+    li.classList.toggle("viewing", link && $("tabs").classList.contains("hidden") === false && currentTab === view);
+    li.tabIndex = link ? 0 : -1;
+    li.title = link ? "Show this step’s picture" : "";
+    any = any || link;
+  });
+  $("stepHint").classList.toggle("hidden", !any);
+}
+const STEP_TEXT = {
+  axes: (f) => ["Sample axes", "Yellow = bottom edge, cyan = left edge, magenta = origin, red = X axis, green = Y axis."],
+  scale: (f) => {
+    const sc = f.result.scale;
+    return ["Scale bar", `${Number(sc.value_mm).toFixed(3).replace(/\.?0+$/, "")} mm = ${Number(sc.length_px).toFixed(2)} px  →  ` +
+            `${f.result.px_per_mm.toFixed(2)} px/mm` + (sc.read ? `   (label read as “${sc.read}”)` : "") +
+            (sc.checked ? "   — confirmed by you" : "   — confirmed automatically")];
+  },
+  cands: (f) => ["Indents found", "Green = accepted, orange = undecided, red = rejected (pores, cracks, debris)."],
+  grid: (f) => ["Grid", "Green circle = indent on the expected row/column position; magenta X = missing; orange = extra."],
+};
+
 async function showTab(tab) {
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   const f = currentResult;
   if (!f) return;
+  currentTab = tab;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  refreshStepLinks();
   const my = ++viewSeq;
   if (tab === "home") return showHome(f, my);
   if (tab === "compare") return showCompare(f, my);
   if (tab === "cmap") return showColourMap(f, my);
   if (tab === "3d") return show3D(f, my);
-  showResultActions(f);
+  const text = STEP_TEXT[tab] && STEP_TEXT[tab](f);
+  showResultActions(f, text ? [el("div", { className: "q", textContent: text[0] + ": " + text[1] })] : []);
   if (tab === "table") return showStage("table");
   showStage("viewer");
-  viewer.overlay = null; viewer.onClick = null; viewer.tileProvider = null;
+  viewer.clear();            // nothing from the previous view stays on screen while this one loads
   const files = f.result.files;
-  const pick = (suffix) => Object.keys(files).find((n) => n.endsWith(suffix));
   // (a large image takes a moment to decode: show it only if this view is still wanted)
   const show = (img) => { if (my === viewSeq) viewer.setImage(img); };
-  if (tab === "qa") show(await bitmap(files[pick("_HV_QA.jpg")], "image/jpeg"));
-  if (tab === "axes") show(await bitmap(f.result.axes));
-  if (tab === "cands") show(await bitmap(files[pick("_stage4_candidates.png")]));
+  try {
+    if (tab === "qa") show(await bitmap(files[pickFile(f, "_HV_QA.jpg")], "image/jpeg"));
+    if (tab === "axes") show(await bitmap(f.result.axes));
+    if (tab === "scale") show(await bitmap(f.result.scale.crop));
+    if (tab === "cands") show(await bitmap(files[pickFile(f, "_stage4_candidates.png")]));
+    if (tab === "grid") show(await bitmap(f.result.grid));
+  } catch (e) { if (my === viewSeq) setMain(titleOf(f) + ": this picture could not be shown", e.message); }
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
-document.querySelectorAll("#steps li").forEach((li) => li.onclick = () => {
-  if (S.busy || !currentResult || !li.classList.contains("done") && !li.classList.contains("skipped")) return;
-  showTab({ axes: "axes", indents: "cands", results: "home" }[li.dataset.step] || "home");
+document.querySelectorAll("#steps li").forEach((li) => {
+  const open = () => { if (li.classList.contains("link")) showTab(STEP_VIEWS[li.dataset.step]); };
+  li.onclick = open;
+  li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
 });
 
 // ================================================================ tools ====

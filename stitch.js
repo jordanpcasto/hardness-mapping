@@ -11,9 +11,11 @@ let stitchState = null;          // remembered layout {R, C, gap, slots: Map("i,
 async function openStitch() {
   if (S.busy) return;
   viewSeq++;
+  const backTab = currentTab;          // Close returns to this view
+  S.busy = true; renderFiles();        // (blocks a second click while the list loads)
   const pieces = await call("stitch_pieces");
-  if (pieces.length < 2) { setMain("Stitch: analyse at least two images first."); return; }
-  S.busy = true; renderFiles(); $("tabs").classList.add("hidden");
+  if (pieces.length < 2) { S.busy = false; renderFiles(); setMain("Stitch: analyse at least two images first."); return; }
+  $("tabs").classList.add("hidden");
   const names = pieces.map((p) => p.name).join("|");
   if (!stitchState || stitchState.names !== names)
     stitchState = { R: 1, C: Math.max(2, pieces.length), gap: 0, slots: new Map(), names };
@@ -145,8 +147,7 @@ async function openStitch() {
     S.busy = false;
     if (selectEntry) { S.sel = S.files.indexOf(selectEntry); }
     renderFiles();
-    const f = S.files[S.sel];
-    if (f && f.result) showResults(f); else { showStage("welcome"); setActions(); }
+    returnToResults(backTab);          // a new stitched sample opens on its Home tab
   }
   setActions(el("div", { className: "q", textContent: "Arrange the images of one continuous sample, then stitch. Pieces butt together edge to edge (plus the gap)." }),
              el("button", { textContent: "Close", onclick: () => close() }), okBtn);

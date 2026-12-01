@@ -166,10 +166,11 @@ const M3D = (() => {
 async function show3D(f, my = viewSeq) {
   const src = f.stitched ? "stitched" : "piece:" + f.name;
   showStage("3d");
+  $("ctrlPanel").innerHTML = "<p class='hint'>Preparing the 3D model…</p>";
   setMain(f.name + ": 3D model", "Preparing…");
   let info;
   try { info = await call("m3d_open", [src]); }
-  catch (e) { setMain(f.name + ": 3D model not available", e.message); return; }
+  catch (e) { if (my === viewSeq) setMain(f.name + ": 3D model not available", e.message); return; }
   if (my !== viewSeq) return;
   setMain(info.title, "Left-drag = rotate · right-drag = pan · wheel = zoom · cube: click a face or corner");
   const canvas = $("c3d"), box = $("c3dBox");
@@ -345,9 +346,11 @@ async function show3D(f, my = viewSeq) {
   P._exportStl = exportStl; P._state = st; P._view = view; P._targets = () => targets; P._draw = draw;   // (tests)
   showResultActions(f, [el("button", { textContent: "Export STL", onclick: exportStl }),
                         el("button", { textContent: "Save image", onclick: saveImage })]);
-  await surface(true);
-  sScale.set(st.scale, true);
   const cleanup = () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); ro.disconnect(); };
   show3D._cleanup && show3D._cleanup();
-  show3D._cleanup = cleanup;
+  show3D._cleanup = cleanup;            // registered before the slow part, so leaving early still cleans up
+  try { await surface(true); }
+  catch (e) { if (my === viewSeq) setMain(f.name + ": 3D model not available", e.message); return; }
+  if (my !== viewSeq) return;
+  sScale.set(st.scale, true);
 }

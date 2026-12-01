@@ -37,6 +37,7 @@ function fromB64(b64) {
 async function openAssistant() {
   if (S.busy) return;
   viewSeq++;
+  const backTab = currentTab;          // Close returns to this view
   S.busy = true; renderFiles();
   $("tabs").classList.add("hidden");
   showStage("assist");
@@ -145,8 +146,7 @@ async function openAssistant() {
   }
   const imp = el("input", { type: "file", accept: ".json", hidden: true });
   imp.onchange = () => { const f = imp.files[0]; imp.value = ""; if (f) importBundle(f); };
-  const close = () => { S.busy = false; renderFiles(); const f = S.files[S.sel];
-                        if (f && f.result) showResults(f); else { showStage("welcome"); setActions(); setMain("Add one or more images to start."); } };
+  const close = () => { S.busy = false; renderFiles(); returnToResults(backTab); };
   setActions(B("Import bundle…", () => imp.click()), B("Export bundle", exportBundle),
              B("Clear all labels…", async () => { if (window.confirm("Delete ALL labelled indents stored in this browser? (Export a bundle first if you may need them.)")) { await HVStore.clearLabels(); await refresh(); } }),
              el("div", { className: "spacer" }), imp, B("Close", close), B("Train assistant", train, "primary"));

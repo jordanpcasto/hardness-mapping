@@ -4,7 +4,7 @@
  The page sends {id, cmd, args}; the worker answers {type: "result"|"error", id, ...}
  and streams {type: "log"} and {type: "status"} messages.
 */
-const APP_VERSION = "web-0.6.0";
+const APP_VERSION = "web-0.7.0";
 // engine.js defines PYODIDE_VERSION (the ONLY place the version is written);
 // Pyodide's loader is then fetched for exactly that version.
 importScripts("engine.js?v=" + APP_VERSION);
