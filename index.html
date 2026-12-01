@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vickers HV Mapping Tool</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- Text recognition for the scale-bar label (runs in your browser) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Vickers HV Mapping Tool</div>
+  <div id="engineStatus" class="pill loading">Starting engine…</div>
+  <div class="spacer"></div>
+  <input id="docTitle" class="docTitle" value="" placeholder="Untitled" spellcheck="false"
+         title="Name used for every exported file. Click to rename." disabled>
+  <div class="spacer"></div>
+  <span class="privacy" title="Images are analysed on this computer and never uploaded.">🔒 runs in your browser</span>
+  <div class="menuWrap">
+    <button id="toolsBtn" class="ghost">Tools ▾</button>
+    <div id="toolsMenu" class="menu hidden">
+      <button id="assistBtn2">Corner Assistant…</button>
+      <button id="cmpBtn">Compare with a desktop CSV…</button>
+    </div>
+  </div>
+  <span id="appVersion" class="version"></span>
+  <input type="file" id="cmpFile" accept=".csv" hidden>
+</header>
+
+<div class="layout">
+  <aside class="side">
+    <div class="sideBlock">
+      <div class="blockHead">
+        <span>Images</span>
+        <button id="addBtn" class="small">+ Add images</button>
+        <input type="file" id="fileInput" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" multiple hidden>
+      </div>
+      <ul id="fileList" class="fileList"><li class="empty">No images yet. Click “+ Add images”.</li></ul>
+    </div>
+
+    <div class="sideBlock">
+      <div class="blockHead"><span>Settings</span><span id="settingsFor" class="hint"></span></div>
+      <div class="settings">
+        <label>Magnification<input id="mag" value="100"></label>
+        <label>Load (kgf)<input id="load" value="1"></label>
+        <label>Rows<input id="rows" value="8"></label>
+        <label>Columns<input id="cols" value="3"></label>
+      </div>
+      <div class="row">
+        <button id="applyAll" class="small ghost">Apply to all images</button>
+      </div>
+      <label class="check"><input type="checkbox" id="quick" checked> Quick mode
+        <span class="hint">(skip confirmations that pass)</span></label>
+      <div class="row">
+        <button id="runSel" class="primary" disabled>Run selected</button>
+        <button id="runAll" disabled>Run all</button>
+      </div>
+      <div class="row">
+        <button id="editBtn" disabled>Individual Edit</button>
+        <button id="assistBtn">Corner Assistant</button>
+      </div>
+      <div class="row">
+        <button id="stitchBtn" disabled>Stitch images</button>
+      </div>
+      <div id="sideMsg" class="msg"></div>
+    </div>
+
+    <div class="sideBlock grow">
+      <div class="blockHead"><span>Steps</span><span id="stepFile" class="hint"></span></div>
+      <ol id="steps" class="steps">
+        <li data-step="axes">Sample axes</li>
+        <li data-step="scale">Scale bar</li>
+        <li data-step="indents">Indents</li>
+        <li data-step="grid">Grid</li>
+        <li data-step="results">Diagonals &amp; HV</li>
+      </ol>
+      <div id="assistLine" class="hint">Assistant: –</div>
+      <div id="memBar" class="mem"><div class="memFill"></div><span class="memText">Memory: –</span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="mainHead">
+      <div class="headLeft">
+        <div id="mainTitle" class="mainTitle">Add one or more images to start.</div>
+        <div id="mainHint" class="hint"></div>
+        <div id="mainNote" class="note"></div>
+      </div>
+      <div id="tabs" class="ctabs hidden">
+        <button data-tab="home" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg> Home</button>
+        <button data-tab="table">Table</button>
+        <button data-tab="qa">Indent Measurements</button>
+        <button data-tab="axes">Axes</button>
+        <button data-tab="cands">Indents</button>
+        <button data-tab="cmap">Colour map</button>
+        <button data-tab="3d">3D model</button>
+        <button data-tab="compare">Compare</button>
+      </div>
+      <div id="actionBar" class="actionBar"></div>
+    </div>
+    <div class="stage">
+      <div id="viewerBox" class="viewerBox"><canvas id="canvas"></canvas>
+        <div class="zoomBtns" id="zoomBtns">
+          <button id="zoomOut" class="small" title="Zoom out">−</button>
+          <button id="zoomFit" class="small" title="Fit">Fit</button>
+          <button id="zoomIn" class="small" title="Zoom in">+</button>
+        </div>
+      </div>
+      <canvas id="overview" class="overview hidden" title="Click an indent to select it"></canvas>
+      <div id="assistPanel" class="tablePanel hidden"></div>
+      <div id="homePanel" class="tablePanel noBar hidden"></div>
+      <div id="comparePanel" class="tablePanel noBar hidden"></div>
+      <div id="c3dBox" class="viewerBox withPanel hidden"><canvas id="c3d"></canvas></div>
+      <div id="ctrlPanel" class="ctrlPanel hidden"></div>
+      <div id="stitchPanel" class="stitchPanel hidden"></div>
+      <div id="tablePanel" class="tablePanel hidden">
+        <p id="summary" class="summary"></p>
+        <div class="tablesRow">
+          <section class="tblBox">
+            <div class="tblHead">
+              <div><b>HV matrix</b> <span class="hint">laid out like the sample (top row first); positions are averages</span></div>
+              <button id="copyVals" class="small primary">Copy values</button>
+            </div>
+            <div class="tableWrap noBar"><table id="hvTable"></table></div>
+            <p id="cellInfo" class="hint">Hover over a cell for its exact position and diagonals. * = flagged for checking. † = tips corrected by hand.</p>
+          </section>
+          <section class="tblBox grow">
+            <div class="tblHead">
+              <div><b>All indents</b> <span class="hint">exact position and diagonals of every indent</span></div>
+              <button id="copyPos" class="small primary">Copy with positions</button>
+            </div>
+            <div class="tableWrap listWrap noBar"><table id="listTable" class="list"></table></div>
+          </section>
+        </div>
+        <p id="copyMsg" class="msg"></p>
+      </div>
+      <div id="welcome" class="welcome">
+        <h2>How it works</h2>
+        <ol>
+          <li><b>+ Add images</b> (one or several, e.g. the pieces you will stitch).</li>
+          <li>Check each image’s settings (select it in the list), then <b>Run selected</b> or <b>Run all</b>.</li>
+          <li>Confirm the axes and scale bar, review the indents, and get the HV results.</li>
+        </ol>
+        <p class="hint">Large stitched TIFFs (160+ megapixels) take about 15–25 s each. Images are
+          analysed one at a time, so several large images can be processed in one session.</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<section id="drawer" class="drawer collapsed">
+  <div class="drawerHead">
+    <button id="drawerToggle" class="ghost small">▲ Details</button>
+    <div class="tabs small" id="drawerTabs">
+      <button data-dtab="log" class="on">Log</button>
+      <button data-dtab="diag">Diagnostics</button>
+    </div>
+    <span id="lastLog" class="lastLog"></span>
+  </div>
+  <div class="drawerBody">
+    <pre id="log"></pre>
+    <pre id="diag" class="hidden"></pre>
+  </div>
+</section>
+
+<script src="viewer.js?v=web-0.6.0"></script>
+<script src="store.js?v=web-0.6.0"></script>
+<script src="app.js?v=web-0.6.0"></script>
+<script src="edit.js?v=web-0.6.0"></script>
+<script src="assistant.js?v=web-0.6.0"></script>
+<script src="stitch.js?v=web-0.6.0"></script>
+<script src="cmap.js?v=web-0.6.0"></script>
+<script src="model3d.js?v=web-0.6.0"></script>
+<script src="home.js?v=web-0.6.0"></script>
+<script src="compare.js?v=web-0.6.0"></script>
+</body>
+</html>
