@@ -339,6 +339,15 @@ def load_image_bytes(data, name="image"):
                 img = cv2.cvtColor(img[:, :, :3], cv2.COLOR_RGB2BGR)
         except ImportError:
             pass
+    if img is None:                        # last resort: Pillow (also in the browser)
+        try:
+            from PIL import Image
+            pil = np.array(Image.open(io.BytesIO(data)))
+            if pil.ndim == 3 and pil.shape[2] >= 3:
+                pil = cv2.cvtColor(pil[:, :, :3], cv2.COLOR_RGB2BGR)
+            img = pil
+        except Exception:
+            pass
     if img is None:
         raise ValueError(f"Could not read image: {name}")
 
@@ -799,18 +808,38 @@ def ocr_scale_label(full_img, text_box):
     except ImportError:
         return None, "", "the pytesseract library is not installed"
     pytesseract.pytesseract.tesseract_cmd = exe
+    big = ocr_label_image(full_img, text_box)
+    return ocr_interpret(
+        lambda psm: pytesseract.image_to_string(big, config=f"--psm {psm}").strip())
 
+
+OCR_PAGE_MODES = (7, 8, 13)     # Tesseract page modes tried, in this order
+
+
+def ocr_label_image(full_img, text_box):
+    """The scale-bar label prepared for OCR: black text on white, enlarged to
+    OCR_TARGET_HEIGHT, with a white margin (what Tesseract reads best).
+    Shared by the desktop (Tesseract) and web (Tesseract.js) versions."""
     x, y, w, h = _clip_box(text_box, full_img.shape)
     m = yellow_mask(full_img[y:y + h, x:x + w])
-    # Black text on white, enlarged, with a white margin: what Tesseract likes.
     f = OCR_TARGET_HEIGHT / max(1, h)
     big = cv2.resize(m, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
     big = cv2.threshold(big, 127, 255, cv2.THRESH_BINARY_INV)[1]
-    big = cv2.copyMakeBorder(big, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    return cv2.copyMakeBorder(big, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
 
+
+def ocr_interpret(read):
+    """Try the page modes in OCR_PAGE_MODES with read(psm) -> text and return
+    (value_mm or None, raw_text, message) for the first readable label.
+    `read` may also be a list of texts already read in that order."""
     raw_all = []
-    for psm in (7, 8, 13):
-        raw = pytesseract.image_to_string(big, config=f"--psm {psm}").strip()
+    for k, psm in enumerate(OCR_PAGE_MODES):
+        if isinstance(read, (list, tuple)):
+            if k >= len(read):
+                break
+            raw = str(read[k]).strip()
+        else:
+            raw = read(psm)
         raw_all.append(raw)
         val, why = parse_scale_text(raw)
         if val is not None:
@@ -2233,7 +2262,8 @@ def build_stitched(pieces, state, log):
                                 "d1_um": c["d1_um"], "d2_um": c["d2_um"],
                                 "asym_pct": c["asym_pct"], "half_flags": c.get("half_flags", []),
                                 "assist_flags": list(c.get("assist_flags") or []),
-                                "edited": bool(c.get("edited")), "piece": p["name"]}
+                                "edited": bool(c.get("edited")), "piece": p["name"],
+                                "label": c.get("label")}
             nodes.append(node)
     # Fill empty table cells (blocks of different sizes) with blank nodes.
     have = {(n["row"], n["col"]) for n in nodes}
@@ -2281,12 +2311,22 @@ def build_stitched(pieces, state, log):
         pt = (int(rr["X_mm"] * r_mos), int((GH - rr["Y_mm"]) * r_mos))
         cv2.circle(qa, pt, max(3, int(r_mos / 25)), (0, 0, 255), -1, cv2.LINE_AA)
         cv2.putText(qa, f"{rr['HV']:.1f}", (pt[0] + 5, pt[1] - 5), cv2.FONT_HERSHEY_SIMPLEX,
-                    fs, (0, 200, 255), max(1, int(fs * 2)), cv2.LINE_AA)
-    for pl in places:
+                    fs, (110, 30, 0), max(1, int(fs * 2)), cv2.LINE_AA)        # dark blue
+    for pl in places:            # piece name: black on white, kept inside the piece
         p = pieces[pl["idx"]]
-        x = int(pl["cx"] * r_mos) + 6; y = int((GH - pl["cy"] - pl["h"]) * r_mos) + int(30 * fs)
-        cv2.putText(qa, f"{p['name']} ({pl['k'] * 90} deg)", (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    fs * 1.3, (255, 255, 0), max(1, int(fs * 2.5)), cv2.LINE_AA)
+        px0, py0 = int(pl["cx"] * r_mos), int((GH - pl["cy"] - pl["h"]) * r_mos)
+        pw, ph = int(pl["w"] * r_mos), int(pl["h"] * r_mos)
+        txt = f"{p['name']} ({pl['k'] * 90} deg)"
+        f2, t2 = fs * 1.3, max(1, int(fs * 2.5))
+        (tw, th), bl = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, f2, t2)
+        margin = max(6, int(0.03 * min(pw, ph)))
+        if tw + 2 * margin + 8 > pw:                     # shrink to fit the piece width
+            f2 *= (pw - 2 * margin - 8) / max(tw, 1)
+            t2 = max(1, int(t2 * f2 / (fs * 1.3)))
+            (tw, th), bl = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, f2, t2)
+        x = px0 + margin + 4; y = py0 + margin + th + 4
+        cv2.rectangle(qa, (x - 4, y - th - 4), (x + tw + 4, y + bl + 3), (255, 255, 255), -1)
+        cv2.putText(qa, txt, (x, y), cv2.FONT_HERSHEY_SIMPLEX, f2, (0, 0, 0), t2, cv2.LINE_AA)
     STORAGE.write_bytes(paths["qa"], encode_image(qa, ".jpg", [cv2.IMWRITE_JPEG_QUALITY,
                                                                 QA_JPEG_QUALITY]))
 
